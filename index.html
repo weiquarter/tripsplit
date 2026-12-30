@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<!-- 旅行分帳的手機介面：記一筆、明細、結算、統計、更多，以及管理頁。 -->
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>旅行分帳</title>
+<style>
+  :root { --bg:#eef3f1; --card:#fff; --ink:#15302a; --sub:#5b706a; --line:#d5dfdb; --main:#0b6650; --soft:#dcece6; --owe:#a83e24; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; }
+  button, input, select { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  :focus-visible { outline:3px solid #e0a526; outline-offset:2px; }
+  .wrap { max-width:520px; margin:0 auto; padding:16px 16px 110px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; }
+  h1 { font-size:20px; margin:0; overflow-wrap:anywhere; }
+  h2 { font-size:16px; margin:22px 0 8px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:12px; }
+  .label { display:block; font-size:14px; color:var(--sub); margin:16px 0 6px; }
+  .card > .label:first-child { margin-top:0; }
+  .field { width:100%; min-height:48px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  .amount { display:flex; gap:8px; }
+  .amount .field { flex:1; min-width:0; font-size:28px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { min-height:44px; padding:8px 16px; border:1px solid var(--line); border-radius:22px; background:#fff; overflow-wrap:anywhere; }
+  .chip[aria-pressed=true] { background:var(--main); border-color:var(--main); color:#fff; }
+  .primary { width:100%; min-height:52px; margin-top:18px; border:0; border-radius:12px; background:var(--main); color:#fff; font-weight:700; }
+  .plain { min-height:44px; padding:6px 12px; border:0; border-radius:10px; background:var(--soft); color:var(--main); font-weight:600; white-space:nowrap; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .row > :first-child { min-width:0; overflow-wrap:anywhere; }
+  .list > * + *, .list > .entry + .entry { border-top:1px solid var(--line); }
+  .list > * { padding:12px 0; }
+  .list > :first-child { padding-top:0; } .list > :last-child { padding-bottom:0; }
+  .entry { width:100%; border:0 solid var(--line); background:none; text-align:left; }
+  .num { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
+  .sub { font-size:14px; color:var(--sub); font-weight:400; }
+  .owe { color:var(--owe); } .get { color:var(--main); }
+  .custom { display:grid; grid-template-columns:1fr 130px; gap:8px; align-items:center; }
+  .custom .field { text-align:right; }
+  summary { min-height:44px; display:flex; align-items:center; margin-top:10px; color:var(--main); font-weight:600; cursor:pointer; }
+  .bar { height:8px; margin-top:6px; border-radius:4px; background:var(--soft); overflow:hidden; }
+  .bar div { height:100%; background:var(--main); }
+.days { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; text-align:center; }
+  .days button { min-height:44px; padding:0; border:0; border-radius:10px; background:none; font-variant-numeric:tabular-nums; }
+  .days [aria-pressed=true] { background:var(--main); color:#fff; font-weight:700; }
+  .days [aria-current=date]:not([aria-pressed=true]) { background:var(--soft); }
+  .calendar { margin-top:8px; padding:8px; border:1px solid var(--line); border-radius:10px; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; }
+  nav { position:fixed; inset:auto 0 0; background:#fff; border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+  nav div { max-width:520px; margin:auto; display:flex; }
+  nav button { flex:1; min-height:58px; border:0; border-top:3px solid transparent; background:none; color:var(--sub); }
+  nav button[aria-current=page] { color:var(--main); font-weight:700; border-color:var(--main); }
+  #toast { position:fixed; left:16px; right:16px; bottom:78px; max-width:488px; margin:auto; padding:10px 16px; min-height:48px; border-radius:12px; background:var(--ink); color:#fff; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  #toast[hidden] { display:none; }
+  #toast.bad { background:var(--owe); }
+  #toast button { border:0; background:none; color:#ffd97a; font-weight:700; min-height:44px; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div id="nav"></div>
+<div id="toast" role="status" hidden></div>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbyTEjC-jjlSGm9y734X2r5pv4QIz_U2RG-MiQKRs5UvTLAhZNNM_EmVd3KeBBqi6cQB/exec';
+const BOOT = { mode: 'loading' };
+const HOME = 'TWD';
+const app = document.getElementById('app');
+let state = null;
+let tab = 'add';
+let lastCurrency = '';
+let payForm = null;
+let moreForm = {};
+let me = '';
+let draft = null;
+let busy = false;
+let seq = 0;
+let toastTimer;
+
+// 建立元素，文字一律以純文字放入
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  Object.entries(props || {}).forEach(([k, v]) => {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, '');
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  });
+  children.flat(Infinity).forEach(c => { if (c != null && c !== false) el.append(c); });
+  return el;
+}
+
+const money = (n, currency) => (currency || HOME) + ' ' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const toNumber = text => Number(String(text).replace(/[,，\s]/g, '')) || 0;
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
+
+// 瀏覽器不給存時，只是下次要重選名字
+function remember(name) {
+  me = name;
+  try { localStorage.setItem('me:' + BOOT.token, name); } catch (e) {}
+}
+function recall() {
+  try { return localStorage.getItem('me:' + BOOT.token) || ''; } catch (e) { return ''; }
+}
+
+function toast(text, options) {
+  const box = document.getElementById('toast');
+  const o = options || {};
+  clearTimeout(toastTimer);
+  box.className = o.bad ? 'bad' : '';
+  box.replaceChildren(h('span', null, text));
+  if (o.action) box.append(h('button', { onclick: () => { box.hidden = true; o.run(); } }, o.action));
+  box.hidden = false;
+  toastTimer = setTimeout(() => { box.hidden = true; }, o.bad || o.action ? 7000 : 2500);
+}
+
+// 呼叫 Apps Script，失敗時丟出可以直接顯示的訊息
+async function call(fn, args) {
+  let result;
+  try {
+    const response = await fetch(API, { method: 'POST', body: JSON.stringify({ fn, args }) });
+    result = await response.json();
+  } catch (e) {
+    throw new Error('連線失敗，請檢查網路後再試一次');
+  }
+  if (!result.ok) throw new Error(result.message);
+  return result.data;
+}
+
+function send(fn, args, done, quiet) {
+  if (busy && !quiet) return;
+  const mine = ++seq;
+  if (!quiet) { busy = true; render(); }
+  call(fn, [BOOT.token, ...args])
+    .then(result => {
+      if (!quiet) busy = false;
+      const before = String(state.members);
+      if (mine === seq) state = result;
+      const joined = before !== String(state.members) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+      if (done) done();
+      if (!quiet || (mine === seq && ((tab !== 'add' && tab !== 'more' && !payForm) || joined))) render();
+    }, err => {
+      if (quiet) return;
+      busy = false;
+      render();
+      toast(err.message, { bad: true });
+    });
+}
+
+function chip(text, on, onclick) {
+  return h('button', { type: 'button', class: 'chip', 'aria-pressed': String(on), onclick }, text);
+}
+function input(label, props) {
+  return [h('label', { class: 'label', for: props.id }, label), h('input', { class: 'field', autocomplete: 'off', ...props })];
+}
+// 日期欄位，點開是月曆，點日期就選好並收起
+function dateField(label, id, value, onpick) {
+  const week = ['日', '一', '二', '三', '四', '五', '六'];
+  const pad = n => String(n).padStart(2, '0');
+  let [year, month] = value.split('-').map(Number);
+  const field = h('button', { type: 'button', id, class: 'field', style: 'text-align:left', 'aria-expanded': 'false', onclick: () => toggle(box.hidden) });
+  const box = h('div', { class: 'calendar', hidden: true });
+  const show = () => { field.textContent = value + '（' + week[new Date(value + 'T00:00').getDay()] + '）'; };
+  const toggle = open => {
+    [year, month] = value.split('-').map(Number);
+    box.hidden = !open;
+    field.setAttribute('aria-expanded', String(open));
+    if (open) draw();
+  };
+  const move = step => { const d = new Date(year, month - 1 + step, 1); year = d.getFullYear(); month = d.getMonth() + 1; draw(); };
+  const draw = () => {
+    const blanks = new Date(year, month - 1, 1).getDay();
+    const count = new Date(year, month, 0).getDate();
+    box.replaceChildren(
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'plain', 'aria-label': '上個月', onclick: () => move(-1) }, '‹'),
+        h('strong', { 'aria-live': 'polite' }, year + '年' + month + '月'),
+        h('button', { type: 'button', class: 'plain', 'aria-label': '下個月', onclick: () => move(1) }, '›')),
+      h('div', { class: 'days', style: 'margin-top:8px' },
+        week.map(w => h('span', { class: 'sub' }, w)),
+        Array.from({ length: blanks }, () => h('span')),
+        Array.from({ length: count }, (_, i) => {
+          const day = year + '-' + pad(month) + '-' + pad(i + 1);
+          return h('button', { type: 'button', 'aria-label': month + '月' + (i + 1) + '日', 'aria-pressed': String(day === value), 'aria-current': day === today() ? 'date' : null,
+            onclick: () => { value = day; onpick(day); show(); toggle(false); field.focus(); } }, i + 1);
+        })));
+  };
+  show();
+  return [h('label', { class: 'label', for: id }, label), field, box];
+}
+function linkBox(url) {
+  const field = h('input', { class: 'field', readonly: true, value: url, 'aria-label': '旅程連結', onclick: e => e.target.select() });
+  const copy = () => { field.focus(); field.select(); field.setSelectionRange(0, url.length); toast(document.execCommand('copy') ? '已複製連結' : '請長按連結複製'); };
+  return h('div', { class: 'row' }, field, h('button', { class: 'plain', onclick: copy }, '複製'));
+}
+
+const foreign = () => state.trip.currencies.map(c => c[0]);
+function blankDraft() {
+  return { id: newId(), date: today(), item: '', note: '', category: '其他', currency: lastCurrency || foreign()[0] || HOME, amount: '', payer: me, multi: false, paid: {}, mode: '均分', who: [], touched: false, extra: [], parts: {}, open: false };
+}
+function toParts(list) {
+  const parts = {};
+  list.forEach(s => { if (s[1]) parts[s[0]] = String(s[1]); });
+  return parts;
+}
+function editDraft(e) {
+  const equal = e.mode === '均分';
+  draft = { id: e.id, date: e.date, item: e.item, note: e.note, category: e.category, currency: e.currency, amount: String(e.amount),
+    payer: e.payers[0][0], multi: e.payers.length > 1, paid: toParts(e.payers), mode: e.mode, who: e.split.map(s => s[0]),
+    parts: equal ? {} : toParts(e.split), open: true, touched: true,
+    extra: [...new Set([...e.payers, ...e.split].map(s => s[0]))].filter(m => !state.members.includes(m)), editing: true };
+  go('add');
+}
+
+function go(next) {
+  tab = next;
+  payForm = null;
+  if (next !== 'add' && draft && draft.editing) draft = null;
+  render();
+  scrollTo(0, 0);
+  if (!busy) send('getTrip', [], null, true);
+}
+
+// 編輯舊紀錄時，已離開但有參與的人也要列出來
+const people = d => [...state.members, ...d.extra.filter(m => !state.members.includes(m))];
+const filled = parts => Object.keys(parts).filter(m => toNumber(parts[m]) > 0).map(m => [m, toNumber(parts[m])]);
+const sum = parts => parts.reduce((t, s) => t + s[1], 0);
+const near = (a, b) => Math.abs(a - b) < 0.005;
+
+function saveDraft() {
+  const d = draft;
+  const amount = toNumber(d.amount);
+  const payers = d.multi ? filled(d.paid) : [[d.payer, amount]];
+  const split = d.mode === '均分' ? people(d).filter(m => d.who.includes(m)).map(m => [m, 1])
+    : d.mode === '加減額' ? people(d).filter(m => d.who.includes(m)).map(m => [m, toNumber(d.parts[m])])
+    : filled(d.parts);
+  const problem = !(amount > 0) ? '請填寫金額'
+    : !d.item.trim() ? '請填寫項目'
+    : d.multi && !near(sum(payers), amount) ? '付款金額加起來要等於總金額'
+    : !split.length ? '至少要有一人分攤'
+    : d.mode === '金額' && !near(sum(split), amount) ? '每人金額加起來要等於總金額'
+    : d.mode === '百分比' && !near(sum(split), 100) ? '百分比加起來要等於 100' : '';
+  if (problem) return toast(problem, { bad: true });
+  send('saveExpense', [{ id: d.id, date: d.date, item: d.item, note: d.note, category: d.category, currency: d.currency, amount, payers, mode: d.mode, split }, me], () => {
+    const edited = d.editing;
+    lastCurrency = d.currency;
+    draft = null;
+    if (edited) tab = 'list';
+    toast(edited ? '已更新' : '已記下：' + d.item.trim());
+  });
+}
+
+function remove(kind, id) {
+  send('setDeleted', [kind, id, true, me], () => {
+    if (kind === 'expense') { draft = null; tab = 'list'; }
+    toast('已刪除', { action: '復原', run: () => send('setDeleted', [kind, id, false, me], () => toast('已復原')) });
+  });
+}
+
+function partInputs(prefix, members, parts, onchange) {
+  return h('div', { class: 'custom' }, members.map((m, i) => [
+    h('label', { for: prefix + i }, m),
+    h('input', { id: prefix + i, class: 'field', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: parts[m] || '', oninput: e => { parts[m] = e.target.value; onchange(); } })
+  ]));
+}
+
+function viewAdd() {
+  if (state.trip.locked) return h('div', { class: 'card' }, h('p', { style: 'margin-top:0' }, '結算已鎖定，不能新增或修改支出。'),
+    h('button', { class: 'plain', onclick: () => go('settle') }, '到結算頁解鎖'));
+  if (!draft) draft = blankDraft();
+  const d = draft;
+  const crew = people(d);
+  if (!d.touched) d.who = crew.slice();
+  const set = (key, value) => { d[key] = value; render(); };
+  const toggleWho = m => { d.touched = true; set('who', d.who.includes(m) ? d.who.filter(x => x !== m) : [...d.who, m]); };
+  const paidHint = h('p', { class: 'sub', role: 'status' });
+  const hint = h('p', { class: 'sub', role: 'status' });
+  const left = (goal, parts, show) => {
+    const rest = Math.round((goal - sum(filled(parts))) * 100) / 100;
+    return rest === 0 ? '已分配完' : rest > 0 ? '還差 ' + show(rest) : '超過 ' + show(-rest);
+  };
+  const update = () => {
+    const amount = toNumber(d.amount);
+    const cash = n => money(n, d.currency);
+    paidHint.textContent = d.multi ? left(amount, d.paid, cash) : '';
+    if (d.mode === '金額') hint.textContent = left(amount, d.parts, cash);
+    else if (d.mode === '百分比') hint.textContent = left(100, d.parts, n => n + '%');
+    else if (d.mode === '份數') {
+      const total = sum(filled(d.parts));
+      hint.textContent = total && amount ? '每份 ' + cash(amount / total) : '例如大人填 2、小孩填 1';
+    } else {
+      const extra = d.mode === '加減額' ? d.who.reduce((t, m) => t + toNumber(d.parts[m]), 0) : 0;
+      hint.textContent = d.who.length && amount ? (extra ? '其餘每人 ' : '每人約 ') + cash((amount - extra) / d.who.length) : '';
+    }
+  };
+  update();
+  const byWho = d.mode === '均分' || d.mode === '加減額';
+  const names = { 均分: '均分', 金額: '各自金額', 百分比: '百分比', 份數: '份數', 加減額: '均分再加' };
+  const captions = { 均分: '分給誰（點一下取消）', 金額: '每人金額（沒參與留空）', 百分比: '每人百分比', 份數: '每人幾份', 加減額: '分給誰，以及誰要多付多少' };
+  return h('div', { class: 'card' },
+    h('label', { class: 'label', for: 'amount' }, '金額'),
+    h('div', { class: 'amount' },
+      h('input', { id: 'amount', class: 'field', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: d.amount, oninput: e => { d.amount = e.target.value; update(); } }),
+      h('select', { class: 'field', style: 'flex:0 0 92px;font-size:16px', 'aria-label': '幣別', onchange: e => set('currency', e.target.value) },
+        [...foreign(), HOME].map(c => h('option', { value: c, selected: c === d.currency }, c)))),
+    input('項目', { id: 'item', maxlength: 50, placeholder: '例如：晚餐、計程車', value: d.item, oninput: e => { d.item = e.target.value; } }),
+    h('span', { class: 'label' }, '分類'),
+    h('div', { class: 'chips' }, state.categories.map(c => chip(c, d.category === c, () => set('category', c)))),
+    h('span', { class: 'label' }, '誰付的'),
+    h('div', { class: 'chips' }, crew.map(m => chip(m, !d.multi && d.payer === m, () => { d.multi = false; set('payer', m); })), chip('多人付款', d.multi, () => set('multi', true))),
+    d.multi ? h('div', { style: 'margin-top:10px' }, partInputs('paid', crew, d.paid, update), paidHint) : null,
+    h('span', { class: 'label' }, '怎麼分'),
+    h('div', { class: 'chips' }, Object.keys(names).map(m => chip(names[m], d.mode === m, () => { if (d.mode !== m) d.parts = {}; set('mode', m); }))),
+    h('span', { class: 'label' }, captions[d.mode]),
+    byWho ? h('div', { class: 'chips' }, crew.map(m => chip(m, d.who.includes(m), () => toggleWho(m)))) : null,
+    d.mode === '均分' ? null : h('div', { style: 'margin-top:10px' }, partInputs('part', byWho ? crew.filter(m => d.who.includes(m)) : crew, d.parts, update)),
+    hint,
+    h('details', { open: d.open, ontoggle: e => { d.open = e.target.open; } }, h('summary', null, '日期與備註'),
+      dateField('日期', 'date', d.date, day => { d.date = day; }),
+      input('備註', { id: 'note', maxlength: 200, value: d.note, oninput: e => { d.note = e.target.value; } })),
+    h('button', { class: 'primary', disabled: busy, onclick: saveDraft }, busy ? '儲存中…' : d.editing ? '儲存修改' : '儲存'),
+    d.editing ? h('div', { class: 'row', style: 'margin-top:12px' },
+      h('button', { class: 'plain', disabled: busy, onclick: () => go('list') }, '取消'),
+      h('button', { class: 'plain owe', disabled: busy, onclick: () => remove('expense', d.id) }, '刪除這筆')) : null);
+}
+
+function balanceText(balance) {
+  return h('span', { class: 'num ' + (balance < 0 ? 'owe' : 'get') }, balance === 0 ? '結清' : (balance < 0 ? '要付 ' : '可收 ') + money(Math.abs(balance)));
+}
+function myBalance() {
+  const mine = state.settlement.rows.find(r => r.name === me);
+  return h('div', { class: 'card row' }, h('span', null, '我目前'), balanceText(mine ? mine.balance : 0));
+}
+
+function viewList() {
+  if (!state.expenses.length) return h('div', { class: 'card' }, '還沒有紀錄。到「記一筆」新增第一筆支出。');
+  const days = [...new Set(state.expenses.map(e => e.date))];
+  const share = e => (e.shares.find(s => s[0] === me) || [me, 0])[1];
+  return [myBalance(), days.map(day => [
+    h('h2', null, day),
+    h('div', { class: 'card list' }, state.expenses.filter(e => e.date === day).map(e =>
+      h('button', { class: 'entry', onclick: () => state.trip.locked ? toast('結算已鎖定，要先到「結算」頁解鎖才能改。', { bad: true }) : editDraft(e) },
+        h('div', { class: 'row' },
+          h('div', null, e.item,
+            h('div', { class: 'sub' }, e.category + '，' + e.payers.map(p => p[0]).join('、') + ' 付'),
+            e.note ? h('div', { class: 'sub' }, e.note) : null),
+          h('div', { class: 'num' }, money(e.amount, e.currency), h('div', { class: 'sub' }, share(e) ? '我分攤 ' + money(share(e)) : '我沒參與'))))))
+  ])];
+}
+
+function copyText(text) {
+  const area = h('textarea', { readonly: true, style: 'position:fixed;top:0;left:0;opacity:0' });
+  area.value = text;
+  document.body.append(area);
+  area.focus();
+  area.setSelectionRange(0, text.length);
+  const ok = document.execCommand('copy');
+  area.remove();
+  toast(ok ? '已複製，可以貼到 LINE' : '這個瀏覽器不支援複製', { bad: !ok });
+}
+
+function viewPay() {
+  const p = payForm;
+  const pick = (key, label) => [h('span', { class: 'label' }, label),
+    h('div', { class: 'chips' }, state.settlement.rows.map(r => r.name).map(m => chip(m, p[key] === m, () => { p[key] = m; render(); })))];
+  return h('div', { class: 'card' }, pick('from', '誰付錢'), pick('to', '付給誰'),
+    input('台幣金額（可以只還一部分）', { id: 'pay', inputmode: 'numeric', value: p.amount, oninput: e => { p.amount = e.target.value; } }),
+    dateField('日期', 'paydate', p.date, day => { p.date = day; }),
+    h('button', { class: 'primary', disabled: busy, onclick: () => send('savePayment', [{ id: p.id, from: p.from, to: p.to, amount: toNumber(p.amount), date: p.date }, me], () => { payForm = null; toast('已記錄還款'); }) }, busy ? '儲存中…' : '記錄還款'),
+    h('div', { style: 'margin-top:12px' }, h('button', { class: 'plain', disabled: busy, onclick: () => { payForm = null; render(); } }, '取消')));
+}
+
+function viewSettle() {
+  if (payForm) return viewPay();
+  const s = state.settlement;
+  const openPay = t => { payForm = { id: newId(), from: me, to: '', amount: '', date: today(), ...t }; render(); scrollTo(0, 0); };
+  const summary = () => [state.trip.name + ' 結算', ...(s.transfers.length ? s.transfers.map(t => t.from + ' 付給 ' + t.to + '：' + money(t.amount)) : ['大家都結清了']), state.trip.url].join('\n');
+  const locked = state.trip.locked;
+  return [
+    myBalance(),
+    h('div', { class: 'card row' },
+      h('div', null, locked ? '結算已鎖定' : '結算未鎖定', h('div', { class: 'sub' }, locked ? '支出和匯率不能改，還款可以照記' : '帳都記完後鎖定，金額就不會再變')),
+      h('button', { class: 'plain', disabled: busy, onclick: () => send('setLocked', [!locked, me], () => toast(locked ? '已解鎖' : '已鎖定結算')) }, locked ? '解鎖' : '鎖定')),
+    h('h2', null, '誰付給誰'),
+    s.transfers.length
+      ? h('div', { class: 'card list' }, s.transfers.map(t => h('div', { class: 'row' },
+          h('div', null, t.from + ' → ' + t.to, h('div', { class: 'num', style: 'text-align:left' }, money(t.amount))),
+          h('button', { class: 'plain', disabled: busy, onclick: () => openPay(t) }, '還款'))))
+      : h('div', { class: 'card' }, state.expenses.length ? '大家都結清了。' : '還沒有支出，不用結算。'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'plain', onclick: () => copyText(summary()) }, '複製結算文字'),
+      h('button', { class: 'plain', onclick: () => openPay({}) }, '記錄其他還款')),
+    h('h2', null, '每個人的狀況'),
+    h('div', { class: 'card list' }, s.rows.map(r => h('div', { class: 'row' },
+      h('div', null, r.name, h('div', { class: 'sub' }, '先付 ' + money(r.paid) + '，應分攤 ' + money(r.share))), balanceText(r.balance)))),
+    state.payments.length ? [h('h2', null, '還款紀錄'),
+      h('div', { class: 'card list' }, state.payments.map(p => h('div', { class: 'row' },
+        h('div', null, p.from + ' → ' + p.to, h('div', { class: 'sub' }, p.date + '，' + money(p.amount))),
+        h('button', { class: 'plain owe', disabled: busy, onclick: () => remove('payment', p.id) }, '刪除'))))] : null
+  ];
+}
+
+function bars(items) {
+  const max = Math.max(1, ...items.map(i => i[1]));
+  return h('div', { class: 'card list' }, items.map(([name, value]) => h('div', null,
+    h('div', { class: 'row' }, h('span', null, name), h('span', { class: 'num' }, money(value))),
+    h('div', { class: 'bar' }, h('div', { style: 'width:' + value / max * 100 + '%' })))));
+}
+
+function viewStats() {
+  if (!state.expenses.length) return h('div', { class: 'card' }, '還沒有支出可以統計。');
+  const group = value => state.categories.map(c => [c, state.expenses.filter(e => e.category === c).reduce((t, e) => t + value(e), 0)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+  const mine = group(e => (e.shares.find(s => s[0] === me) || [me, 0])[1]);
+  return [
+    h('div', { class: 'card row' }, h('span', null, '全團總支出'), h('span', { class: 'num' }, money(state.settlement.total))),
+    h('h2', null, '全團分類'), bars(group(e => e.twd)),
+    mine.length ? [h('h2', null, '我的分類（共 ' + money(sum(mine)) + '）'), bars(mine)] : null,
+    h('h2', null, '每人分攤'), bars(state.settlement.rows.map(r => [r.name, r.share]))
+  ];
+}
+
+function viewMore() {
+  const f = moreForm;
+  const bind = key => e => { f[key] = e.target.value; };
+  const time = t => new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  return [
+    h('div', { class: 'card' }, h('span', { class: 'label' }, '分享給旅伴（拿到連結的人都能看和修改）'), linkBox(state.trip.url)),
+    h('div', { class: 'card' }, h('div', { class: 'row' },
+      h('div', null, '簡化債務', h('div', { class: 'sub' }, state.trip.simplify ? '合併欠款，減少轉帳次數' : '照每筆實際付款人計算')),
+      h('button', { class: 'plain', disabled: busy || state.trip.locked, 'aria-pressed': String(state.trip.simplify), onclick: () => send('setSimplify', [!state.trip.simplify, me], () => toast('已更新')) }, state.trip.simplify ? '關閉' : '開啟'))),
+    h('div', { class: 'card' },
+      h('span', { class: 'label' }, '匯率'),
+      h('p', { style: 'margin:0' }, state.trip.currencies.map(c => '1 ' + c[0] + ' = ' + c[1] + ' ' + HOME).join('、') || '這趟只用台幣'),
+      input('幣別（填已有的就是修改匯率）', { id: 'code', maxlength: 3, placeholder: 'JPY', value: f.code, oninput: bind('code') }),
+      input('1 外幣等於多少台幣', { id: 'rate', inputmode: 'decimal', placeholder: '0.21', value: f.rate, oninput: bind('rate') }),
+      h('p', { class: 'sub' }, state.trip.locked ? '結算已鎖定，不能改匯率。' : '改匯率會重新換算這個幣別的所有支出。'),
+      h('button', { class: 'plain', disabled: busy || state.trip.locked, onclick: () => send('setCurrency', [f.code, toNumber(f.rate), me], () => { moreForm = {}; toast('匯率已更新'); }) }, '儲存匯率')),
+    h('div', { class: 'card' },
+      h('span', { class: 'label' }, '成員'),
+      h('div', { class: 'list' }, state.members.map(m => h('div', { class: 'row' }, h('span', null, m),
+        h('button', { class: 'plain owe', disabled: busy, 'aria-label': '移除 ' + m, onclick: () => leave(m) }, '移除')))),
+      h('p', { class: 'sub' }, '移除後不會再分到新的支出，之前的帳照樣結算。用同樣的名字可以再加回來。'),
+      input('加入成員', { id: 'member', maxlength: 20, placeholder: '姓名', value: f.member, oninput: bind('member') }),
+      h('button', { class: 'plain', style: 'margin-top:10px', disabled: busy, onclick: () => send('addMember', [f.member, me], () => { moreForm = {}; toast('已加入成員'); }) }, '加入')),
+    h('h2', null, '最近動態'),
+    state.activity.length ? h('div', { class: 'card list' }, state.activity.map(a => h('div', { class: 'row' },
+      h('div', null, (a.by || '有人') + ' ' + a.text, h('div', { class: 'sub' }, time(a.time))),
+      a.canRestore && !(state.trip.locked && a.kind === 'expense') ? h('button', { class: 'plain', disabled: busy, onclick: () => send('setDeleted', [a.kind, a.id, false, me], () => toast('已復原')) }, '復原') : null)))
+      : h('div', { class: 'card' }, '還沒有動態。')
+  ];
+}
+
+function leave(name) {
+  send('removeMember', [name, me], () => {
+    if (draft && !draft.editing) draft = null;
+    if (name === me) me = '';
+    toast('已移除 ' + name, { action: '復原', run: () => send('addMember', [name, me || name], () => toast('已加回 ' + name)) });
+  });
+}
+
+let myName = '';
+function viewWho() {
+  const join = () => {
+    const name = myName.replace(/\s+/g, ' ').trim();
+    if (!name) return toast('請填寫你的名字', { bad: true });
+    send('addMember', [name, name], () => { remember(name); myName = ''; draft = null; toast('歡迎加入，' + name); });
+  };
+  return [h('header', null, h('h1', null, state.trip.name)),
+    state.members.length ? h('div', { class: 'card' }, h('p', { style: 'margin-top:0' }, '你是哪一位？'),
+      h('div', { class: 'chips' }, state.members.map(m => chip(m, false, () => { remember(m); draft = null; render(); })))) : null,
+    h('div', { class: 'card' },
+      input(state.members.length ? '名單裡沒有你？輸入名字加入' : '你是第一位，輸入名字加入', { id: 'join', maxlength: 20, placeholder: '你的名字', value: myName, oninput: e => { myName = e.target.value; } }),
+      h('button', { class: 'primary', disabled: busy, onclick: join }, busy ? '加入中…' : '加入旅程'))];
+}
+
+let adminForm = { name: '', currency: 'JPY', rate: '' };
+function viewAdmin() {
+  const f = adminForm;
+  const bind = key => e => { f[key] = e.target.value; };
+  const rateBox = h('div', { hidden: f.currency.trim().toUpperCase() === HOME },
+    input('匯率：1 外幣等於多少台幣', { id: 'arate', inputmode: 'decimal', placeholder: '例如 0.21', value: f.rate, oninput: bind('rate') }));
+  const create = () => send('createTrip', [{ name: f.name, currency: f.currency, rate: toNumber(f.rate) }], () => {
+    adminForm = { name: '', currency: 'JPY', rate: '' };
+    toast('旅程已建立，把連結傳給旅伴，大家會自己加入');
+  });
+  return [h('header', null, h('h1', null, '旅行分帳')),
+    h('div', { class: 'card' },
+      input('旅程名稱', { id: 'aname', maxlength: 30, placeholder: '例如：2027 東京', value: f.name, oninput: bind('name') }),
+      input('當地幣別（三個英文字母，國內旅行填 TWD）', { id: 'acur', maxlength: 3, value: f.currency, oninput: e => { f.currency = e.target.value; rateBox.hidden = f.currency.trim().toUpperCase() === HOME; } }),
+      rateBox,
+      h('button', { class: 'primary', disabled: busy, onclick: create }, busy ? '建立中…' : '新增旅程')),
+    h('h2', null, '所有旅程'),
+    state.trips.length ? state.trips.map(t => h('div', { class: 'card' },
+      h('div', { class: 'row', style: 'margin-bottom:10px' }, h('strong', null, t.name), h('a', { href: t.url }, '開啟')), linkBox(t.url)))
+      : h('div', { class: 'card' }, '還沒有旅程。填好上面的資料就能新增。')];
+}
+
+function render() {
+  const nav = document.getElementById('nav');
+  let view;
+  nav.replaceChildren();
+  if (BOOT.mode === 'loading') view = h('div', { class: 'card', role: 'status' }, '載入中…');
+  else if (BOOT.mode === 'error') view = h('div', { class: 'card' }, BOOT.message);
+  else if (BOOT.mode === 'admin') view = viewAdmin();
+  else if (!me) view = viewWho();
+  else {
+    const views = { add: viewAdd, list: viewList, settle: viewSettle, stats: viewStats, more: viewMore };
+    view = [h('header', null, h('h1', null, state.trip.name), h('button', { class: 'plain', onclick: () => { me = ''; render(); } }, '我是 ' + me)), views[tab]()];
+    nav.append(h('nav', { 'aria-label': '主選單' }, h('div', null, [['add', '記一筆'], ['list', '明細'], ['settle', '結算'], ['stats', '統計'], ['more', '更多']].map(([key, text]) =>
+      h('button', { 'aria-current': tab === key ? 'page' : null, onclick: () => go(key) }, text)))));
+  }
+  app.replaceChildren(...[view].flat(Infinity).filter(Boolean));
+}
+
+// 依網址 # 後面的參數開啟旅程頁或管理頁
+async function start() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const mode = params.get('trip') ? 'trip' : params.get('admin') ? 'admin' : '';
+  render();
+  try {
+    if (!mode) throw new Error('請使用旅伴分享給你的完整連結開啟。');
+    BOOT.token = params.get(mode);
+    state = await call(mode === 'trip' ? 'getTrip' : 'getAdmin', [BOOT.token]);
+    BOOT.mode = mode;
+  } catch (err) {
+    BOOT.mode = 'error';
+    BOOT.message = err.message;
+  }
+  if (BOOT.mode === 'trip') {
+    document.title = state.trip.name + '｜旅行分帳';
+    const saved = recall();
+    if (state.members.includes(saved)) me = saved;
+  }
+  render();
+}
+addEventListener('hashchange', () => location.reload());
+document.addEventListener('visibilitychange', () => { if (BOOT.mode === 'trip' && !document.hidden && !busy) send('getTrip', [], null, true); });
+start();
+</script>
+</body>
+</html>
